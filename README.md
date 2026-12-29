@@ -32,6 +32,7 @@ The format is not specific to healthcare. A library, a pharmacy or a water point
 | [`docs/publishing-a-notice.md`](docs/publishing-a-notice.md) | How to publish a notice, and how to read one from another site |
 | [`sites/`](sites/) | A demonstration: a coordinator and three fictional clinics, each an independent agentic website |
 | [`docs/interoperability.md`](docs/interoperability.md) | How those sites exchange notices, and how to reproduce the tests |
+| [`docs/security.md`](docs/security.md) | What the sites protect against, how, and what they cannot prevent |
 | [`docs/stage-2-report.md`](docs/stage-2-report.md) | What was tested, what was found, and what is still open |
 | [`vendor/agentic-web/`](vendor/agentic-web/) | Unmodified official files from the Open Agentic Web Challenge |
 | [`tests/`](tests/) | The test suite |

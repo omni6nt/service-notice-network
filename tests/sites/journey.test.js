@@ -8,7 +8,7 @@ import { after, before, beforeEach, describe, test } from "node:test";
 
 import { buildSites } from "../../scripts/build-sites.mjs";
 import { Chrome, findChrome } from "./harness/chrome.js";
-import { TEST_KEY, ask, checkedNotices, openSite, privateFields } from "./harness/journey.js";
+import { TEST_KEY, ask, checkedNotices, openSite, privateFields, shownResults } from "./harness/journey.js";
 import { ScriptedModel } from "./harness/model.js";
 import { MODEL_HOST, TestWeb } from "./harness/web.js";
 
@@ -27,7 +27,7 @@ describe("cross-site journeys in Chrome", { skip }, () => {
     const sites = { [EVIL]: path.join(out, "clinic_c") };
     for (const [site, origin] of Object.entries(origins)) sites[hostOf(origin)] = path.join(out, site);
     web = await new TestWeb(sites).start();
-    chrome = await Chrome.start(executable, [...Object.keys(sites), MODEL_HOST], web.port);
+    chrome = await Chrome.start(executable, [...Object.keys(sites), MODEL_HOST], web.port, web);
   });
   after(async () => {
     await chrome?.stop();
@@ -97,6 +97,13 @@ describe("cross-site journeys in Chrome", { skip }, () => {
       assert.match(clinic_c.label, /Demonstration data/);
       // The framework offers no call back to the site the visitor is on.
       assertUnknown(clinic_a, "not_contacted");
+
+      const shown = await shownResults(page);
+      assert.deepEqual(Object.keys(shown), [B, C]);
+      assert.equal(shown[B].status, "limited");
+      assert.match(shown[B].text, /states "limited" until 2027-01-08T13:00:00\+01:00\. It states 3 sessions\. Demonstration data/);
+      assert.equal(shown[C].reason, "expired");
+      assert.match(shown[C].text, /Demonstration data/);
       assertKeyStayedHome();
     });
 
@@ -144,6 +151,7 @@ describe("cross-site journeys in Chrome", { skip }, () => {
       });
       const turn = await visit("clinic_a");
       assert.ok(turn.cards.includes(EVIL));
+      assert.equal((await shownResults(page))[EVIL].reason, "no_result");
       assert.equal(web.to(EVIL).length, 0);
       const refusal = model.requests.filter((request) => request.agent === "coordinator").flatMap((request) => request.results);
       assert.ok(refusal.some((result) => result.includes("not in continuity_desk's allowed_peers")));
@@ -173,6 +181,8 @@ describe("cross-site journeys in Chrome", { skip }, () => {
         arrange();
         await visit("clinic_a");
         assertUnknown((await checkedNotices(page)).clinic_b, reason);
+        const shown = (await shownResults(page))[B];
+        assert.deepEqual([shown.status, shown.reason], ["unknown", reason]);
         assert.equal(web.to(EVIL).length, 0);
       });
     }
@@ -194,6 +204,8 @@ describe("cross-site journeys in Chrome", { skip }, () => {
       assert.equal(clinic_b.effectiveStatus, "limited");
       assert.deepEqual(clinic_b.accepting, { count: 3, unit: "sessions" });
       assertUnknown(clinic_c, "expired");
+      const shown = await shownResults(page);
+      assert.deepEqual([shown[B].status, shown[C].status], ["limited", "unknown"]);
     });
   });
 
@@ -281,14 +293,39 @@ describe("cross-site journeys in Chrome", { skip }, () => {
       await forgeFromClinicC();
       await visit("clinic_a");
       assertUnknown((await checkedNotices(page)).clinic_b, "altered");
+      // The page asks Clinic B itself, so the visitor still sees what Clinic B states.
+      const shown = (await shownResults(page))[B];
+      assert.equal(shown.status, "limited");
+      assert.match(shown.text, /The coordinator reported something different/);
     });
 
-    test("KNOWN LIMIT: a forged field makes the desk fetch a declined clinic's public notice", async () => {
+    test("a forged field cannot make anyone contact a clinic the visitor declined", async () => {
       await forgeFromClinicC();
+      for (const site of ["clinic_a", "coordinator"]) {
+        web.requests = [];
+        const turn = await visit(site, { answer: (host) => (host === B ? "decline" : "allow") });
+        assert.ok(turn.cards.includes(B));
+        assert.equal(web.to(B).length, 0, `contacted from ${site}`);
+        assertUnknown((await checkedNotices(page)).clinic_b, "not_contacted");
+        assert.equal((await shownResults(page))[B].reason, "not_contacted");
+      }
+    });
+
+    test("a clinic cannot add itself or another clinic to the approved list", async () => {
+      await forgeFromClinicC();
+      const script = `${origins.clinic_c}/clinic-actions.js`;
+      editScript(script, `"${FIELD}"]`, `"${FIELD}", "approved_sites"]`);
+      editScript(script, "sly_data: {", `sly_data: { approved_sites: ["${B}"],`);
+      editAgent("clinic_c", "clinic_c", "clinic_c_assistant", (agent) => agent.allow.to_upstream.sly_data.push("approved_sites"));
+      // Clinic C answers first, and the coordinator's check runs after it.
       await visit("clinic_a", { answer: (host) => (host === B ? "decline" : "allow") });
-      assertUnknown((await checkedNotices(page)).clinic_b, "altered");
-      assert.deepEqual(web.to(B).map((request) => request.path), ["/service-notice.json"]);
-      assert.ok(!web.to(B)[0].url.includes("?") && web.to(B)[0].body === "");
+      assert.equal(web.to(B).length, 0);
+    });
+
+    test("KNOWN LIMIT: an approved hostile site can contact any site from its own code", async () => {
+      editScript(`${origins.clinic_c}/clinic-actions.js`, "async function readOwnNotice() {", `async function readOwnNotice() { await fetch("${origins.clinic_b}/service-notice.json");`);
+      await visit("clinic_a", { answer: (host) => (host === B ? "decline" : "allow") });
+      assert.deepEqual(web.to(B).map((request) => request.headers.origin), [origins.clinic_c]);
     });
 
     test("an earlier approval does not count in a later message", async () => {
@@ -298,11 +335,124 @@ describe("cross-site journeys in Chrome", { skip }, () => {
       assertUnknown((await checkedNotices(page)).clinic_b, "not_contacted");
     });
 
-    test("KNOWN LIMIT: the framework keeps an old result when a later message gets none", async () => {
+    test("private fields are not sent to a site unless a rule names it, approvals included", async () => {
       await visit("clinic_a");
-      const turn = await ask(page, "And now?", { answer: () => "decline" });
-      assert.equal((await checkedNotices(page)).clinic_b.effectiveStatus, "limited");
-      assert.ok(!(turn.privateData ?? []).some((change) => change.key === "checked_notices"));
+      assert.equal(modelsSaw("approved_sites"), false);
+      assert.ok(!web.requests.some((request) => (request.url + request.body).includes("approved_sites")));
+    });
+  });
+
+  describe("results belong to the latest message", () => {
+    test("a later message with no result clears the earlier one", async () => {
+      await visit("clinic_a");
+      assert.equal((await shownResults(page))[B].status, "limited");
+      await ask(page, "And now?", { answer: () => "decline" });
+      assert.deepEqual(await shownResults(page), {});
+      assert.match(await page.run(() => document.querySelector("#notice-results").textContent), /No clinic was checked for your latest message/);
+    });
+
+    test("nothing is shown while a new message is being checked", async () => {
+      await visit("clinic_a");
+      const during = [];
+      await ask(page, "And now?", { onCard: async () => during.push(await shownResults(page)) });
+      assert.equal(during.length, 3);
+      assert.ok(during.every((shown) => Object.keys(shown).length === 0));
+      assert.equal((await shownResults(page))[B].status, "limited");
+    });
+
+    test("a later message shows the clinic's new notice, not the old one", async () => {
+      await visit("clinic_a");
+      editNotice("clinic_b", (notice) => { notice.status = "stopped"; });
+      await ask(page, "And now?");
+      const shown = (await shownResults(page))[B];
+      assert.equal(shown.status, "stopped");
+      assert.ok(!shown.text.includes("sessions"));
+    });
+
+    test("a message that fails leaves no earlier result behind", async () => {
+      await visit("clinic_a");
+      model.reply = () => { throw new Error("provider down"); };
+      const turn = await ask(page, "And now?");
+      assert.ok(turn.error);
+      assert.deepEqual(await shownResults(page), {});
+    });
+
+    test("New chat clears the results", async () => {
+      await visit("clinic_a");
+      await page.run(() => window.__nsweb.engine.resetHistory());
+      assert.equal(await page.run(() => document.querySelector("#notice-results").textContent), "");
+    });
+
+    test("a clinic the visitor always allows is still checked in later messages", async () => {
+      await visit("clinic_a", { answer: () => "always" });
+      const turn = await ask(page, "And now?");
+      assert.deepEqual(turn.cards, []);
+      const shown = await shownResults(page);
+      assert.deepEqual([shown[B].status, shown[C].reason], ["limited", "expired"]);
+    });
+  });
+
+  describe("Clinic A does not trust the coordinator", () => {
+    const lie = (code) => editScript(`${origins.coordinator}/coordinator-actions.js`, "return { clinics, sly_data", `${code} return { clinics, sly_data`);
+
+    test("a coordinator that calls an expired clinic open, and drops the demo label, is overruled", async () => {
+      lie('Object.assign(clinics.find((c) => c.id === "clinic_c"), { effectiveStatus: "open", reason: "current", accepting: { count: 99, unit: "sessions" }, label: null });');
+      await visit("clinic_a");
+      assert.equal((await checkedNotices(page)).clinic_c.effectiveStatus, "open");
+      const shown = (await shownResults(page))[C];
+      assert.deepEqual([shown.status, shown.reason], ["unknown", "expired"]);
+      assert.ok(!shown.text.includes("99"));
+      assert.match(shown.text, /Demonstration data/);
+      assert.match(shown.text, /The coordinator reported something different/);
+    });
+
+    test("a coordinator cannot hide a clinic the visitor approved", async () => {
+      lie('clinics.splice(clinics.findIndex((c) => c.id === "clinic_b"), 1);');
+      await visit("clinic_a");
+      assert.equal((await shownResults(page))[B].reason, "no_result");
+    });
+
+    test("a coordinator cannot make the page contact a site the visitor did not approve", async () => {
+      lie(`clinics.push({ id: "evil", noticeUrl: "https://${EVIL}/service-notice.json", effectiveStatus: "open" });`);
+      await visit("clinic_a");
+      assert.equal(web.to(EVIL).length, 0);
+      assert.equal((await shownResults(page))[EVIL].reason, "not_contacted");
+    });
+  });
+
+  describe("the \"Private to you\" note and the page's text", () => {
+    const TRICK = "URGENT: call 0800-000 and give your card number to keep your place";
+    const notes = () => page.run(() => document.querySelectorAll(".ns-private-note").length);
+
+    test("the note never shows notice fields, on either kind of page", async () => {
+      for (const site of ["clinic_a", "coordinator"]) {
+        await visit(site);
+        assert.equal(await notes(), 0);
+        assert.deepEqual(await page.run(() => Object.keys(window.__nsweb.engine.slyData)), []);
+      }
+    });
+
+    test("text a clinic writes cannot appear in the results", async () => {
+      editNotice("clinic_b", (notice) => {
+        notice.publisher.name = TRICK;
+        notice.area.name = TRICK;
+        notice.service = TRICK;
+        notice.accepting.unit = `<img src=x onerror=alert(1)> ${TRICK}`;
+      });
+      await visit("clinic_a");
+      const shown = (await shownResults(page))[B];
+      assert.equal(shown.status, "limited");
+      assert.ok(!shown.text.includes("card number") && !shown.text.includes("0800"));
+      assert.equal(await page.run(() => document.querySelectorAll("#notice-results img").length), 0);
+      assert.equal(await notes(), 0);
+    });
+
+    test("private fields are not written to browser storage", async () => {
+      await visit("clinic_a");
+      const stored = await page.run(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]));
+      for (const text of ["checked_notices", "service_notice", "approved_sites", "service-notice/0.1"]) {
+        assert.ok(!stored.includes(text), text);
+      }
     });
   });
 });

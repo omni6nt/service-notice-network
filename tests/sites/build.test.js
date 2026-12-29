@@ -92,7 +92,7 @@ describe("the built sites", () => {
 describe("checkNotices", () => {
   const B = () => load("clinic_b", "service-notice.json");
   /** Check clinic B when it handed over `received` and its site publishes `published`. */
-  async function checkB({ received, published, clinics }) {
+  async function checkB({ received, published, approved = ["clinic-b.example"] }) {
     const { checkNotices } = await module("coordinator", "check-notices.js");
     const { CLINICS } = await module("coordinator", "config.js");
     const fetched = [];
@@ -101,7 +101,7 @@ describe("checkNotices", () => {
       return published;
     };
     const fields = received === undefined ? {} : { service_notice_clinic_b: received };
-    const results = await checkNotices(clinics ?? CLINICS.filter(({ id }) => id === "clinic_b"), fields, read);
+    const results = await checkNotices(CLINICS.filter(({ id }) => id === "clinic_b"), fields, approved, read);
     return { ...results[0], fetched };
   }
   const assertUnknown = (result, reason) => {
@@ -125,6 +125,15 @@ describe("checkNotices", () => {
     assert.deepEqual(result.fetched, []);
   });
 
+  test("a clinic the visitor did not approve is not fetched, whatever its field says", async () => {
+    const text = await read("clinic_b", "service-notice.json");
+    for (const approved of [[], ["clinic-c.example"], null, undefined, "clinic-b.example", [`${origins.clinic_b}`]]) {
+      const result = await checkB({ received: { text }, published: text, approved: approved === undefined ? null : approved });
+      assertUnknown(result, "not_contacted");
+      assert.deepEqual(result.fetched, []);
+    }
+  });
+
   test("a private copy that differs in one character is unknown", async () => {
     const text = await read("clinic_b", "service-notice.json");
     assertUnknown(await checkB({ received: { text: text.replace('"count": 3', '"count": 4') }, published: text }), "altered");
@@ -146,6 +155,103 @@ describe("checkNotices", () => {
     for (const [reason, text] of cases) {
       assertUnknown(await checkB({ received: { text }, published: text }), reason);
     }
+  });
+});
+
+describe("the page's own check", () => {
+  const B = "clinic-b.example";
+  const claim = (overrides = {}) => ({
+    clinics: [{ noticeUrl: `${origins.clinic_b}/service-notice.json`, effectiveStatus: "limited", ...overrides }],
+  });
+  async function check(reported, approved, options = {}) {
+    const { checkReported } = await module("clinic_a", "lib/page-checks.js");
+    const fetched = [];
+    const results = await checkReported(reported, approved, {
+      read: async (url) => {
+        fetched.push(url);
+        return read("clinic_b", "service-notice.json");
+      },
+      ...options,
+    });
+    return { results, fetched };
+  }
+
+  test("the clinic's own file decides, and a different report is noted", async () => {
+    const agreed = await check(claim(), [B]);
+    assert.equal(agreed.results[0].effectiveStatus, "limited");
+    assert.equal(agreed.results[0].differs, false);
+    const lied = await check(claim({ effectiveStatus: "open", accepting: { count: 99, unit: "sessions" }, label: null }), [B]);
+    assert.equal(lied.results[0].effectiveStatus, "limited");
+    assert.deepEqual(lied.results[0].accepting, { count: 3, unit: "sessions" });
+    assert.match(lied.results[0].label, /Demonstration data/);
+    assert.equal(lied.results[0].differs, true);
+  });
+
+  test("a clinic that was not approved here is never fetched", async () => {
+    const { results, fetched } = await check(claim(), []);
+    assert.equal(results[0].reason, "not_contacted");
+    assert.deepEqual(fetched, []);
+  });
+
+  test("only the standard notice address is ever fetched", async () => {
+    for (const noticeUrl of [
+      `${origins.clinic_b}/other.json`,
+      `${origins.clinic_b}/service-notice.json?book=1`,
+      `${origins.clinic_b}/service-notice.json#x`,
+      `https://user:pass@${B}/service-notice.json`,
+      `http://${B}/service-notice.json`,
+      "javascript:alert(1)",
+      null,
+    ]) {
+      const { results, fetched } = await check(claim({ noticeUrl }), [B]);
+      assert.deepEqual(fetched, [], String(noticeUrl));
+      assert.deepEqual(results.map(({ host, reason }) => [host, reason]), [[B, "no_result"]]);
+    }
+  });
+
+  test("malformed reports give no results, and an approved clinic is never left out", async () => {
+    for (const reported of [null, undefined, "x", {}, { clinics: "x" }, { clinics: [null, 1, {}] }]) {
+      const { results } = await check(reported, [B, "desk.example"], { through: ["desk.example"] });
+      assert.deepEqual(results.map(({ host, reason }) => [host, reason]), [[B, "no_result"]]);
+    }
+  });
+
+  test("the page leaves itself out, and lists each clinic once", async () => {
+    const twice = { clinics: [...claim().clinics, ...claim({ effectiveStatus: "open" }).clinics] };
+    assert.equal((await check(twice, [B])).results.length, 1);
+    assert.equal((await check(claim(), [], { self: B })).results.length, 0);
+  });
+
+  test("a check that finishes after a newer message or a new chat is discarded", async () => {
+    const { watchMessages } = await module("clinic_a", "lib/page-checks.js");
+    const shown = [];
+    const waiting = [];
+    const engine = {
+      consent: new Map(),
+      onConsent: async () => "allow",
+      keepSlyData: () => [],
+      resetHistory: () => {},
+      runTurn: async () => {
+        await engine.onConsent({ peerOrigin: B });
+        engine.keepSlyData({ checked_notices: claim() });
+      },
+    };
+    watchMessages(engine, (state) => shown.push(state), { read: () => new Promise((resolve) => waiting.push(resolve)) });
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    const text = await read("clinic_b", "service-notice.json");
+    await engine.runTurn("first");
+    await engine.runTurn("second");
+    waiting[0](text);
+    await settle();
+    assert.ok(shown.every(({ phase }) => phase === "checking"), "the first message's result must not appear");
+    waiting[1](text);
+    await settle();
+    assert.equal(shown.at(-1).phase, "done");
+    await engine.runTurn("third");
+    engine.resetHistory();
+    waiting[2](text);
+    await settle();
+    assert.equal(shown.at(-1).phase, "none");
   });
 });
 

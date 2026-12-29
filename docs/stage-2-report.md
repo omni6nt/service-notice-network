@@ -10,7 +10,7 @@ This was tested with a scripted model. **No real AI model has run this journey y
 
 | Check | Result |
 | --- | --- |
-| Full test suite | 111 passed, 0 failed, 0 skipped |
+| Full test suite, at commit `ec6be44` | 111 passed, 0 failed, 0 skipped |
 | Of these, Stage 1 tests, unchanged | 75 passed |
 | Of these, built sites and notice checks | 11 passed |
 | Of these, journeys in Chrome on real HTTPS origins | 25 passed |
@@ -39,21 +39,15 @@ Because the author cannot be trusted, the coordinator also fetches the published
 
 ## Known limits
 
-Two are pinned by tests marked `KNOWN LIMIT`.
-
-1. **A forged field can cause a contact the visitor declined.** If hostile Clinic C writes Clinic B's field, the coordinator fetches Clinic B's public notice even if the visitor declined Clinic B. The request carries no visitor data beyond what any page load reveals, such as an IP address. It needs a hostile clinic on our own list.
-2. **An old result stays in the page.** If a later message gets no new result, the framework keeps the previous `checked_notices`. A display must show results only from the current message.
-3. **Clinic A shows as `not_contacted`** in a journey that starts on its own site, because the framework offers no call back. Clinic A's page can read its own notice directly.
-4. **Private fields appear as raw data** in the framework's "Private to you" note.
-5. **The coordinator's result is trusted by Clinic A.** Clinic A does not repeat the checks.
+The limits first listed here were reviewed on the same day. The fixes, and the limits that remain, are in [security.md](security.md).
 
 ## Before Stage 3
 
 | Blocker | Why it matters | Next step |
 | --- | --- | --- |
-| No real model has been tried | A model may skip a step, or call the check before the clinics answer. The code then shows `unknown`, which is safe but useless | Run the journey with a real key |
+| No real model has been tried | A model may skip a step, or call the check before the clinics answer. The code then shows `unknown`, which is safe but useless | Run `npm run try` with a real key |
 | Model requests per journey | One journey made 12. OpenRouter's free tier allows 50 a day, so about 4 journeys | Keep daily tests scripted. Decide whether to merge the evidence agent into the coordinator, which would save 2 |
-| The 90-second limit | All 12 requests share one 90-second budget. Time spent on consent cards does not count | Time it with the real model |
+| The 90-second limit | All 12 requests share one 90-second budget. Time spent on consent cards does not count | `npm run try` measures it |
 | No request guard | The framework sends whatever text an agent writes. Only instructions tell it to leave out personal details | Stage 3 work |
 
 Also waiting: public addresses for the four sites, and the final product name.

@@ -51,6 +51,8 @@ How to work:
 """,
             # Private fields. Pass on the raw notice so a caller can check it, and the desk's checked result.
             "allow": {
+                # Which sites the visitor approved, so that the desk contacts no others.
+                "to_downstream": { "sly_data": ["approved_sites"] },
                 "from_downstream": { "sly_data": ["checked_notices"] },
                 "to_upstream": { "sly_data": ["service_notice_{{id}}", "checked_notices"] }
             },

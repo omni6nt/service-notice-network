@@ -1,6 +1,7 @@
 // The coordinator's two reads, for its own page and for sites that call it.
 import { checkNotices } from "./check-notices.js";
 import { CLINICS, RESULT_FIELD } from "./config.js";
+import { APPROVED_FIELD } from "./lib/page-checks.js";
 
 const NO_INPUT = { type: "object", properties: {}, additionalProperties: false };
 
@@ -27,9 +28,9 @@ export function registerCoordinatorActions(actions, availability) {
     name: "check_notices",
     description:
       "Check the notices of the clinics already asked in this message, against each clinic's own published file. Takes no input: the notices arrive privately. Report effectiveStatus exactly. Changes nothing.",
-    slyData: { reads: CLINICS.map((clinic) => clinic.noticeField), writes: [RESULT_FIELD] },
+    slyData: { reads: [APPROVED_FIELD, ...CLINICS.map((clinic) => clinic.noticeField)], writes: [RESULT_FIELD] },
     execute: async (_args, context) => {
-      const clinics = await checkNotices(CLINICS, context?.slyData ?? {});
+      const clinics = await checkNotices(CLINICS, context?.slyData ?? {}, context?.slyData?.[APPROVED_FIELD]);
       return { clinics, sly_data: { [RESULT_FIELD]: { clinics } } };
     },
   });

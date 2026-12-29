@@ -25,20 +25,29 @@ export function findChrome() {
 }
 
 export class Chrome {
-  static async start(executable, hosts, port) {
+  /**
+   * Start Chrome with the given hosts served from this computer.
+   *
+   * @param options.fingerprint The test server's key, the only certificate problem Chrome
+   *   may ignore. Every other site is still checked in full.
+   * @param options.visible Show the window and allow the internet. For a manual run only.
+   */
+  static async start(executable, hosts, port, { fingerprint, visible = false }) {
+    const mapped = hosts.map((host) => `MAP ${host} 127.0.0.1:${port}`);
+    // Unless a person is running this, every other host fails to resolve, so nothing can
+    // leave this machine.
+    const rules = visible ? mapped : [...mapped, "MAP * ~NOTFOUND", "EXCLUDE 127.0.0.1"];
     const chrome = new Chrome();
     chrome.profile = await mkdtemp(path.join(tmpdir(), "service-notice-chrome-"));
     chrome.process = spawn(executable, [
-      "--headless=new",
+      ...(visible ? [] : ["--headless=new", "--no-proxy-server"]),
       "--remote-debugging-port=0",
       `--user-data-dir=${chrome.profile}`,
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-background-networking",
-      "--no-proxy-server",
-      "--ignore-certificate-errors",
-      // Every other host fails to resolve, so nothing can leave this machine.
-      `--host-resolver-rules=${hosts.map((host) => `MAP ${host} 127.0.0.1:${port}`).join(", ")}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`,
+      `--ignore-certificate-errors-spki-list=${fingerprint}`,
+      `--host-resolver-rules=${rules.join(", ")}`,
       "about:blank",
     ], { stdio: "ignore" });
     const file = path.join(chrome.profile, "DevToolsActivePort");
@@ -58,6 +67,10 @@ export class Chrome {
       if (error) waiting?.reject(new Error(error.message));
       else waiting?.resolve(result);
     };
+    chrome.socket.onclose = () => {
+      for (const { reject } of chrome.pending.values()) reject(new Error("Chrome has closed."));
+      chrome.pending.clear();
+    };
     await new Promise((resolve, reject) => {
       chrome.socket.onopen = resolve;
       chrome.socket.onerror = () => reject(new Error("Could not connect to Chrome."));
@@ -66,6 +79,7 @@ export class Chrome {
   }
 
   send(method, params = {}, sessionId) {
+    if (this.socket.readyState !== WebSocket.OPEN) return Promise.reject(new Error("Chrome has closed."));
     const id = (this.sequence += 1);
     this.socket.send(JSON.stringify({ id, method, params, sessionId }));
     return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
@@ -80,6 +94,9 @@ export class Chrome {
   }
 
   async stop() {
+    if (this.process.exitCode !== null) {
+      return rm(this.profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
+    }
     const ended = new Promise((resolve) => this.process.once("exit", resolve));
     await Promise.race([this.send("Browser.close").catch(() => {}), sleep(2000)]);
     this.socket.close();
@@ -115,6 +132,16 @@ class Page {
       await sleep(50);
     }
     throw new Error(`Timed out waiting for ${what}.`);
+  }
+
+  /** Run a function in every page this tab opens, before the page's own scripts. */
+  async beforeScripts(fn) {
+    await this.chrome.send("Page.enable", {}, this.sessionId);
+    await this.chrome.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${fn})()` }, this.sessionId);
+  }
+
+  goTo(url) {
+    return this.chrome.send("Page.navigate", { url }, this.sessionId);
   }
 
   close() {

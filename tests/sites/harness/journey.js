@@ -30,6 +30,12 @@ export async function ask(page, message, { answer = () => "allow", onCard = () =
     const { engine } = window.__nsweb;
     if (!engine.__watched) {
       engine.__watched = true;
+      // Note the private fields that reach the page, before the page takes its own out.
+      const keepSlyData = engine.keepSlyData;
+      engine.keepSlyData = (fields) => {
+        window.__fields = structuredClone(fields);
+        return keepSlyData(fields);
+      };
       const runTurn = engine.runTurn.bind(engine);
       engine.runTurn = async (...args) => {
         window.__turn = null;
@@ -44,6 +50,7 @@ export async function ask(page, message, { answer = () => "allow", onCard = () =
       };
     }
     window.__turn = null;
+    window.__fields = {};
     const input = document.querySelector("#ns-input");
     input.value = text;
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -60,6 +67,7 @@ export async function ask(page, message, { answer = () => "allow", onCard = () =
         : null;
     }, "a consent card or the end of the turn");
     if (state.turn) {
+      await page.until(() => !document.querySelector("#notice-results").textContent.startsWith("Checking"), "the page's own check");
       return { ...state.turn, cards };
     }
     cards.push(state.host);
@@ -68,10 +76,17 @@ export async function ask(page, message, { answer = () => "allow", onCard = () =
   }
 }
 
-/** The private fields the page's engine holds, as the visitor's page would read them. */
-export const privateFields = (page) => page.run(() => window.__nsweb.engine.slyData);
+/** The private fields that reached the page for the last message. */
+export const privateFields = (page) => page.run(() => window.__fields);
 
-/** The checked result for each clinic, by id. */
+/** What the page shows the visitor for each clinic, by host. */
+export const shownResults = (page) => page.run(() => Object.fromEntries(
+  [...document.querySelectorAll("#notice-results li")].map((item) => [item.dataset.host, {
+    status: item.dataset.status, reason: item.dataset.reason, text: item.textContent,
+  }]),
+));
+
+/** What the coordinator's code reported for each clinic, by id. The page does not trust it. */
 export async function checkedNotices(page) {
   const { checked_notices: checked } = await privateFields(page);
   return Object.fromEntries((checked?.clinics ?? []).map((clinic) => [clinic.id, clinic]));

@@ -100,8 +100,9 @@ async function addFiles(dir, site, files, values) {
     await render(`${site}/${file}`, path.join(dir, file), values);
   }
   await cp(path.join(ROOT, "service-notice/src/validate-notice.js"), path.join(dir, "lib/validate-notice.js"));
-  await cp(path.join(SITES, "shared/read-notice.js"), path.join(dir, "lib/read-notice.js"));
-  await cp(path.join(SITES, "shared/mount.js"), path.join(dir, "lib/mount.js"));
+  for (const file of ["read-notice.js", "page-checks.js", "show-results.js", "mount.js"]) {
+    await cp(path.join(SITES, "shared", file), path.join(dir, "lib", file));
+  }
   await cp(path.join(SKILL, "runtime"), path.join(dir, "runtime"), { recursive: true });
 }
 

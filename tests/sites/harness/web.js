@@ -24,7 +24,9 @@ export class TestWeb {
   }
 
   async start() {
-    this.server = https.createServer(makeCertificate(), (request, response) => {
+    const { cert, key, fingerprint } = makeCertificate();
+    this.fingerprint = fingerprint;
+    this.server = https.createServer({ cert, key }, (request, response) => {
       this.answer(request, response).catch((error) => response.destroy(error));
     });
     await new Promise((resolve) => this.server.listen(0, "127.0.0.1", resolve));

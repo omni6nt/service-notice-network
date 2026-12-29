@@ -19,8 +19,11 @@ Each site publishes its own manifest, network file and action bridge. A clinic a
 2. Clinic A's agent asks to contact the coordinator. The visitor approves.
 3. The coordinator's agent asks to contact Clinics B and C. The visitor approves each one.
 4. Each clinic's action reads that clinic's own notice, on that clinic's origin. The model gets the evaluated facts. The raw file goes back in a private field, which no model sees.
-5. The coordinator's `check_notices` code fetches each approved clinic's file again and compares it with the private copy. It then runs the Stage 1 validator.
+5. The coordinator's `check_notices` code fetches each approved clinic's file again and compares it with the private copy. It then runs the Stage 1 validator, so its agents can explain checked facts.
 6. The result goes back to Clinic A's page in a second private field, `checked_notices`.
+7. Clinic A's page does not trust that result. Its own code fetches each clinic the visitor approved, validates the notice, and shows what it found.
+
+One more private field is involved. `approved_sites` goes from the visitor's page to the coordinator, and lists the sites approved for this message. The coordinator contacts no others.
 
 A partner's agents run in the visitor's browser, on the visitor's own model key. Only a partner's shared actions run on the partner's origin.
 
@@ -30,14 +33,14 @@ The private field shows that a clinic was contacted in this message, and no mode
 
 | What the code finds | Result |
 | --- | --- |
-| No private field from this clinic | `unknown`, `not_contacted`. Its file is not fetched |
+| The visitor did not approve this clinic, or no private field came back | `unknown`, `not_contacted`. Its file is not fetched |
 | The published file differs from the private copy | `unknown`, `altered` |
 | No file, an error or a redirect | `unknown`, `missing` |
 | The file breaks a format rule, or names another origin | `unknown`, `invalid` |
 | The notice has expired, or has not started | `unknown`, `expired` or `not_yet_effective` |
 | None of these | The status the clinic stated |
 
-Read statuses from `checked_notices`, never from an agent's wording.
+That table describes the coordinator. The visitor's page applies the same rules itself, without a private copy to compare. Show only the page's own results, never an agent's wording or `checked_notices`. The reasons are in [security.md](security.md).
 
 ## Who may call whom
 
@@ -69,6 +72,16 @@ To run the challenge's own checkers on all four sites, clone the official reposi
 git clone https://github.com/cognizant-ai-labs/agentic-web ../agentic-web
 npm run check:official -- ../agentic-web
 ```
+
+## Try it with a real AI model
+
+```shell
+npm run try
+```
+
+This opens Chrome on Clinic A's page, served from your computer. You enter your own model key in the page. After each message, the script prints the time taken without your clicks, the number of model requests, the tools used and the results shown. It never reads your key or your messages.
+
+A journey makes about 12 model requests. Use a key with a low spending limit, or a free model.
 
 ## Add a clinic
 
