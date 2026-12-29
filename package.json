@@ -1,0 +1,22 @@
+{
+  "name": "service-notice-network",
+  "version": "0.1.0",
+  "description": "An open, agent-readable format for service disruptions and time-limited availability statements.",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/omni6nt/service-notice-network.git"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": "./service-notice/src/validate-notice.js",
+    "./schema": "./service-notice/schema/service-notice.schema.json"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

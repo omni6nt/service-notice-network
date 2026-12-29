@@ -1,0 +1,22 @@
+{
+  "format": "service-notice/0.1",
+  "publisher": {
+    "name": "Clinic B (fictional)",
+    "origin": "https://clinic-c.example"
+  },
+  "service": "dialysis",
+  "status": "limited",
+  "accepting": {
+    "count": 3,
+    "unit": "sessions"
+  },
+  "area": {
+    "name": "Surulere, Lagos",
+    "lat": 6.501,
+    "lon": 3.358
+  },
+  "since": "2027-01-08T07:00:00+01:00",
+  "stated_at": "2027-01-08T09:00:00+01:00",
+  "expires_at": "2027-01-08T13:00:00+01:00",
+  "synthetic": true
+}

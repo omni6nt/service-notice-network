@@ -1,0 +1,22 @@
+{
+  "format": "service-notice/0.1",
+  "publisher": {
+    "name": "Clinic C (fictional)",
+    "origin": "https://clinic-c.example"
+  },
+  "service": "dialysis",
+  "status": "open",
+  "accepting": {
+    "count": 5,
+    "unit": "sessions"
+  },
+  "area": {
+    "name": "Ikeja, Lagos",
+    "lat": 6.6018,
+    "lon": 3.3515
+  },
+  "since": "2027-01-07T07:00:00+01:00",
+  "stated_at": "2027-01-07T09:00:00+01:00",
+  "expires_at": "2027-01-07T13:00:00+01:00",
+  "synthetic": true
+}

@@ -1,0 +1,18 @@
+{
+  "format": "service-notice/0.1",
+  "publisher": {
+    "name": "Clinic A (fictional)",
+    "origin": "https://clinic-a.example"
+  },
+  "service": "dialysis",
+  "status": "stopped",
+  "area": {
+    "name": "Yaba, Lagos",
+    "lat": 6.5095,
+    "lon": 3.3711
+  },
+  "since": "2027-01-08T07:00:00+01:00",
+  "stated_at": "2027-01-08T09:00:00+01:00",
+  "expires_at": "2027-01-08T13:00:00+01:00",
+  "synthetic": true
+}

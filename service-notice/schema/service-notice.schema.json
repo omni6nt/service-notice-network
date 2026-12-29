@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Service notice 0.1",
+  "description": "What one publisher says about one service, and until when. A schema cannot check everything: publisher.origin matching the fetch origin, canonical origins, real calendar dates, and expires_at being later than stated_at need the validator.",
+  "type": "object",
+  "required": [
+    "format",
+    "publisher",
+    "service",
+    "status",
+    "area",
+    "since",
+    "stated_at",
+    "expires_at"
+  ],
+  "properties": {
+    "format": {
+      "description": "The format and its version.",
+      "const": "service-notice/0.1"
+    },
+    "publisher": {
+      "description": "Who is making the statement.",
+      "type": "object",
+      "required": [
+        "name",
+        "origin"
+      ],
+      "properties": {
+        "name": {
+          "description": "The publisher's name, for display.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "origin": {
+          "description": "The HTTPS origin the notice is published on, with no path or trailing slash.",
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://[^/?#@\\s]+$"
+        }
+      }
+    },
+    "service": {
+      "description": "The service the notice is about, such as dialysis or drinking water.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "status": {
+      "description": "open: running normally. limited: running with reduced capacity. stopped: not running.",
+      "enum": [
+        "open",
+        "limited",
+        "stopped"
+      ]
+    },
+    "accepting": {
+      "description": "Optional. What the publisher says it can take now. If absent, capacity is not stated.",
+      "type": "object",
+      "required": [
+        "count",
+        "unit"
+      ],
+      "properties": {
+        "count": {
+          "description": "0 means none.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "unit": {
+          "description": "What is being counted, such as sessions or litres.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      }
+    },
+    "area": {
+      "description": "Where the service is.",
+      "type": "object",
+      "required": [
+        "name",
+        "lat",
+        "lon"
+      ],
+      "properties": {
+        "name": {
+          "description": "The area's name, for display.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "lat": {
+          "description": "Latitude in decimal degrees.",
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "lon": {
+          "description": "Longitude in decimal degrees.",
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        }
+      }
+    },
+    "since": {
+      "description": "When the stated status began.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d+)?(Z|[+-]([01]\\d|2[0-3]):[0-5]\\d)$"
+    },
+    "stated_at": {
+      "description": "When the publisher made this statement.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d+)?(Z|[+-]([01]\\d|2[0-3]):[0-5]\\d)$"
+    },
+    "expires_at": {
+      "description": "When the statement stops being usable. From this exact instant the status is unknown.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d+)?(Z|[+-]([01]\\d|2[0-3]):[0-5]\\d)$"
+    },
+    "synthetic": {
+      "description": "true marks demonstration data. Every display must then say so.",
+      "type": "boolean"
+    }
+  }
+}
