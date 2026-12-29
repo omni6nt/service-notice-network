@@ -10,13 +10,15 @@
     "url": "git+https://github.com/omni6nt/service-notice-network.git"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "exports": {
     ".": "./service-notice/src/validate-notice.js",
     "./schema": "./service-notice/schema/service-notice.schema.json"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "build": "node scripts/build-sites.mjs",
+    "check:official": "node scripts/official-check.mjs"
   }
 }

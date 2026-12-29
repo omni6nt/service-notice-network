@@ -1,0 +1,6 @@
+{
+  "coordinator": "https://continuity-desk.example",
+  "clinic_a": "https://clinic-a.example",
+  "clinic_b": "https://clinic-b.example",
+  "clinic_c": "https://clinic-c.example"
+}

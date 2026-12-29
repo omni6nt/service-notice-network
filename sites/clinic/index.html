@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{name}}</title>
+    <link rel="service-notice" href="./service-notice.json">
+    <script type="module" src="./lib/mount.js"></script>
+  </head>
+  <body>
+    <h1>{{name}}</h1>
+    <p><strong>Demonstration data. Not a real clinic or service.</strong></p>
+    <p>If you feel unwell, seek emergency care now.</p>
+    <p><a href="./service-notice.json">This clinic's service notice</a></p>
+    <section aria-labelledby="assistant-heading">
+      <h2 id="assistant-heading">Ask {{name}}</h2>
+      <p id="assistant-status" role="status">Starting the assistant…</p>
+      <div id="agent-app">
+        <div data-ns-slot="header"></div>
+        <div data-ns-slot="chat"></div>
+        <div data-ns-slot="agents"></div>
+        <div data-ns-slot="settings"></div>
+      </div>
+    </section>
+  </body>
+</html>

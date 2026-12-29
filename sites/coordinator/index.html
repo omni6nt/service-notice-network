@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Service Continuity Desk (demo)</title>
+    <script type="module" src="./lib/mount.js"></script>
+  </head>
+  <body>
+    <h1>Service Continuity Desk (demo)</h1>
+    <p><strong>Demonstration data. All clinics are fictional.</strong></p>
+    <p>If you feel unwell, seek emergency care now.</p>
+    <section aria-labelledby="assistant-heading">
+      <h2 id="assistant-heading">Ask Service Continuity Desk (demo)</h2>
+      <p id="assistant-status" role="status">Starting the assistant…</p>
+      <div id="agent-app">
+        <div data-ns-slot="header"></div>
+        <div data-ns-slot="chat"></div>
+        <div data-ns-slot="agents"></div>
+        <div data-ns-slot="settings"></div>
+      </div>
+    </section>
+  </body>
+</html>

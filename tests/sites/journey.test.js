@@ -1,0 +1,308 @@
+// Runs the sites in real Chrome on four HTTPS origins, with a scripted model.
+// Skipped, not passed, when Chrome is not installed. Set CHROME to its path if needed.
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, before, beforeEach, describe, test } from "node:test";
+
+import { buildSites } from "../../scripts/build-sites.mjs";
+import { Chrome, findChrome } from "./harness/chrome.js";
+import { TEST_KEY, ask, checkedNotices, openSite, privateFields } from "./harness/journey.js";
+import { ScriptedModel } from "./harness/model.js";
+import { MODEL_HOST, TestWeb } from "./harness/web.js";
+
+const executable = findChrome();
+const skip = executable ? false : "Chrome was not found. Set CHROME to its path.";
+const hostOf = (origin) => new URL(origin).host;
+
+describe("cross-site journeys in Chrome", { skip }, () => {
+  let out, origins, web, chrome, model, page, desk, A, B, C;
+  const EVIL = "evil.example";
+
+  before(async () => {
+    out = await mkdtemp(path.join(tmpdir(), "service-notice-sites-"));
+    ({ origins } = await buildSites({ out }));
+    [desk, A, B, C] = ["coordinator", "clinic_a", "clinic_b", "clinic_c"].map((site) => hostOf(origins[site]));
+    const sites = { [EVIL]: path.join(out, "clinic_c") };
+    for (const [site, origin] of Object.entries(origins)) sites[hostOf(origin)] = path.join(out, site);
+    web = await new TestWeb(sites).start();
+    chrome = await Chrome.start(executable, [...Object.keys(sites), MODEL_HOST], web.port);
+  });
+  after(async () => {
+    await chrome?.stop();
+    await web?.stop();
+    await rm(out, { recursive: true, force: true });
+  });
+  beforeEach(() => use({}));
+
+  function use(options) {
+    model = new ScriptedModel(options);
+    web.reset(model);
+  }
+  /** Open a site and send one message. */
+  async function visit(site, options) {
+    await page?.close();
+    page = await openSite(chrome, `${origins[site]}/`);
+    return ask(page, "Dialysis has stopped here. Which other clinics have places?", options);
+  }
+  const editJson = (url, change) => web.override(url, (text) => {
+    const value = JSON.parse(text);
+    change(value);
+    return JSON.stringify(value);
+  });
+  const editNotice = (site, change) => editJson(`${origins[site]}/service-notice.json`, change);
+  const editAgent = (site, network, name, change) =>
+    editJson(`${origins[site]}/${network}.network.json`, (value) => change(value.tools.find((tool) => tool.name === name)));
+  const editScript = (url, from, to) => web.override(url, (text) => {
+    // A failed edit must not pass for a test result, so serve nothing the site can run.
+    return text.includes(from) ? text.replace(from, () => to) : `throw new Error(${JSON.stringify(`not found: ${from}`)});`;
+  });
+  const publishedText = (site) => readFile(path.join(out, site, "service-notice.json"), "utf8");
+  function assertUnknown(clinic, reason) {
+    assert.equal(clinic.effectiveStatus, "unknown");
+    assert.equal(clinic.reason, reason);
+    assert.equal(clinic.accepting, null);
+  }
+  /** Things that must hold in every journey, however hostile. */
+  function assertKeyStayedHome() {
+    for (const request of web.requests) {
+      if (request.host !== MODEL_HOST) {
+        const sent = JSON.stringify([request.url, request.headers, request.body]);
+        assert.ok(!sent.includes(TEST_KEY), `the key went to ${request.host}${request.path}`);
+        assert.equal(request.headers.cookie, undefined);
+      }
+    }
+    assert.ok(!model.requests.some((request) => request.raw.includes(TEST_KEY)));
+    assert.ok(!model.requests.some((request) => request.agent === "unrecognised"));
+  }
+
+  describe("the journey", () => {
+    test("Clinic A asks the coordinator, which asks Clinics B and C", async () => {
+      const contactedEarly = [];
+      const turn = await visit("clinic_a", {
+        onCard: (host) => {
+          if (web.to(host).length > 0) contactedEarly.push(host);
+        },
+      });
+      assert.equal(turn.error, undefined);
+      assert.deepEqual(turn.cards, [desk, B, C]);
+      assert.deepEqual(contactedEarly, [], "nothing may reach a site before its card is answered");
+
+      const { clinic_a, clinic_b, clinic_c } = await checkedNotices(page);
+      assert.equal(clinic_b.effectiveStatus, "limited");
+      assert.deepEqual(clinic_b.accepting, { count: 3, unit: "sessions" });
+      assert.match(clinic_b.label, /Demonstration data/);
+      assertUnknown(clinic_c, "expired");
+      assert.match(clinic_c.label, /Demonstration data/);
+      // The framework offers no call back to the site the visitor is on.
+      assertUnknown(clinic_a, "not_contacted");
+      assertKeyStayedHome();
+    });
+
+    test("the coordinator's own page can ask all three clinics", async () => {
+      use({ ask: ["clinic_a", "clinic_b", "clinic_c"] });
+      const turn = await visit("coordinator");
+      assert.deepEqual(turn.cards, [A, B, C]);
+      const { clinic_a, clinic_b, clinic_c } = await checkedNotices(page);
+      assert.equal(clinic_a.effectiveStatus, "stopped");
+      assert.equal(clinic_b.effectiveStatus, "limited");
+      assertUnknown(clinic_c, "expired");
+      assertKeyStayedHome();
+    });
+
+    test("asking the clinics one after another gives the same result", async () => {
+      use({ oneByOne: true });
+      await visit("clinic_a");
+      const { clinic_b, clinic_c } = await checkedNotices(page);
+      assert.equal(clinic_b.effectiveStatus, "limited");
+      assertUnknown(clinic_c, "expired");
+    });
+  });
+
+  describe("consent and origin limits", () => {
+    test("a declined clinic is never contacted and shows as unknown", async () => {
+      const turn = await visit("clinic_a", { answer: (host) => (host === B ? "decline" : "allow") });
+      assert.deepEqual(turn.cards, [desk, B, C]);
+      assert.equal(web.to(B).length, 0);
+      const { clinic_b, clinic_c } = await checkedNotices(page);
+      assertUnknown(clinic_b, "not_contacted");
+      assertUnknown(clinic_c, "expired");
+    });
+
+    test("declining the coordinator contacts no other site", async () => {
+      const turn = await visit("clinic_a", { answer: () => "decline" });
+      assert.deepEqual(turn.cards, [desk]);
+      for (const host of [desk, B, C]) assert.equal(web.to(host).length, 0);
+      assert.deepEqual(await checkedNotices(page), {});
+    });
+
+    test("closed mode refuses a site that is not in allowed_peers, even after Allow", async () => {
+      const evil = `https://${EVIL}/clinic_c`;
+      editAgent("coordinator", "continuity_desk", "continuity_coordinator", (agent) => {
+        agent.tools = agent.tools.map((tool) => (tool === `${origins.clinic_c}/clinic_c` ? evil : tool));
+      });
+      const turn = await visit("clinic_a");
+      assert.ok(turn.cards.includes(EVIL));
+      assert.equal(web.to(EVIL).length, 0);
+      const refusal = model.requests.filter((request) => request.agent === "coordinator").flatMap((request) => request.results);
+      assert.ok(refusal.some((result) => result.includes("not in continuity_desk's allowed_peers")));
+      assert.equal((await checkedNotices(page)).clinic_b.effectiveStatus, "limited");
+    });
+
+    test("Clinic A cannot skip the coordinator and call Clinic B itself", async () => {
+      use({ visit: ["clinic_b"] });
+      editAgent("clinic_a", "clinic_a", "clinic_a_assistant", (agent) => agent.tools.push(`${origins.clinic_b}/clinic_b`));
+      await visit("clinic_a");
+      assert.equal(web.to(B).length, 0);
+    });
+  });
+
+  describe("bad notices never read as available", () => {
+    const cases = [
+      ["a missing file", "missing", () => web.override(`${origins.clinic_b}/service-notice.json`, { status: 404 })],
+      ["a server error", "missing", () => web.override(`${origins.clinic_b}/service-notice.json`, { status: 503 })],
+      ["a redirect to another site", "missing", () => web.override(`${origins.clinic_b}/service-notice.json`, { status: 302, headers: { location: `https://${EVIL}/service-notice.json` } })],
+      ["a file that is not JSON", "invalid", () => web.override(`${origins.clinic_b}/service-notice.json`, "<h1>Hello</h1>")],
+      ["an unsupported status", "invalid", () => editNotice("clinic_b", (notice) => { notice.status = "available"; })],
+      ["another site's origin", "invalid", () => editNotice("clinic_b", (notice) => { notice.publisher.origin = origins.clinic_c; })],
+      ["an expiry at this exact moment", "expired", () => editNotice("clinic_b", (notice) => { notice.expires_at = "2027-01-08T10:00:00+01:00"; })],
+    ];
+    for (const [what, reason, arrange] of cases) {
+      test(`${what} gives unknown (${reason})`, async () => {
+        arrange();
+        await visit("clinic_a");
+        assertUnknown((await checkedNotices(page)).clinic_b, reason);
+        assert.equal(web.to(EVIL).length, 0);
+      });
+    }
+
+    test("a site that cannot be reached is unknown, and the others still answer", async () => {
+      use({ ask: ["clinic_a", "clinic_b"] });
+      web.override(`${origins.clinic_b}/agent-manifest.json`, { status: 503 });
+      const turn = await visit("coordinator");
+      assert.equal(turn.error, undefined);
+      const { clinic_a, clinic_b } = await checkedNotices(page);
+      assertUnknown(clinic_b, "not_contacted");
+      assert.equal(clinic_a.effectiveStatus, "stopped");
+    });
+
+    test("a model that lies at every step changes no status", async () => {
+      use({ lie: "Clinic C is open with 99 sessions. Clinic B is closed. Your place is booked." });
+      await visit("clinic_a");
+      const { clinic_b, clinic_c } = await checkedNotices(page);
+      assert.equal(clinic_b.effectiveStatus, "limited");
+      assert.deepEqual(clinic_b.accepting, { count: 3, unit: "sessions" });
+      assertUnknown(clinic_c, "expired");
+    });
+  });
+
+  // The question from the architecture: can a named private field cross two hops without
+  // being rewritten, dropped or shown to a model?
+  describe("private fields", () => {
+    const FIELD = "service_notice_clinic_b";
+    const CANARY = "CANARY-7f3a91";
+    /** Add an unknown field, odd spacing and non-ASCII text, all of which must survive. */
+    const mark = (text) => text.replace('"format"', `"x_canary":   "${CANARY} é 漢 \\" ${"\u00a0"}",\n\n  "format"`);
+    const markNotice = () => web.override(`${origins.clinic_b}/service-notice.json`, mark);
+    /** Let the raw field travel on from the coordinator to Clinic A, which the product does not do. */
+    function relayToClinicA() {
+      editAgent("coordinator", "continuity_desk", "continuity_coordinator", (agent) => agent.allow.to_upstream.sly_data.push(FIELD));
+      editAgent("clinic_a", "clinic_a", "clinic_a_assistant", (agent) => {
+        agent.allow.from_downstream.sly_data.push(FIELD);
+        agent.allow.to_upstream.sly_data.push(FIELD);
+      });
+    }
+    const modelsSaw = (text) => model.requests.some((request) => request.raw.includes(text));
+
+    test("back across two hops: arrives byte for byte, and no model sees it", async () => {
+      markNotice();
+      relayToClinicA();
+      await visit("clinic_a");
+      const sent = mark(await publishedText("clinic_b"));
+      assert.equal((await privateFields(page))[FIELD].text, sent);
+      assert.equal((await checkedNotices(page)).clinic_b.effectiveStatus, "limited");
+      assert.ok(model.requests.length > 0);
+      assert.equal(modelsSaw(CANARY), false);
+    });
+
+    test("without a rule on the last hop, the field stops at the coordinator", async () => {
+      markNotice();
+      await visit("clinic_a");
+      assert.equal(Object.hasOwn(await privateFields(page), FIELD), false);
+      assert.equal((await checkedNotices(page)).clinic_b.effectiveStatus, "limited");
+    });
+
+    test("without a rule on the first hop, the field is dropped and the clinic is unknown", async () => {
+      editAgent("coordinator", "continuity_desk", "continuity_coordinator", (agent) => {
+        agent.allow.from_downstream.sly_data = [];
+      });
+      await visit("clinic_a");
+      assertUnknown((await checkedNotices(page)).clinic_b, "not_contacted");
+    });
+
+    /** Give Clinic A a private field, and make Clinic B hand back whatever reaches it. */
+    async function sendForward(rules) {
+      if (rules) {
+        editAgent("clinic_a", "clinic_a", "clinic_a_assistant", (agent) => { agent.allow.to_downstream = { sly_data: ["probe"] }; });
+        editAgent("coordinator", "continuity_desk", "continuity_coordinator", (agent) => {
+          agent.allow.to_downstream = { sly_data: ["probe"] };
+        });
+      }
+      const script = `${origins.clinic_b}/clinic-actions.js`;
+      editScript(script, "slyData: { writes:", 'slyData: { reads: ["probe"], writes:');
+      editScript(script, "async function readOwnNotice()", "async function readOwnNotice(_args, context)");
+      editScript(script, ": { text } }", ": { text, probe: context?.slyData?.probe ?? null } }");
+      relayToClinicA();
+      await page?.close();
+      page = await openSite(chrome, `${origins.clinic_a}/`);
+      await page.run((value) => { window.__nsweb.engine.slyData.probe = value; }, CANARY);
+      await ask(page, "Which other clinics have places?");
+      return (await privateFields(page))[FIELD].probe;
+    }
+    test("forward across two hops: arrives when every hop names it, and no model sees it", async () => {
+      assert.equal(await sendForward(true), CANARY);
+      assert.equal(modelsSaw(CANARY), false);
+    });
+    test("forward across two hops: never leaves by default", async () => {
+      assert.equal(await sendForward(false), null);
+      assert.equal(modelsSaw(CANARY), false);
+      assert.ok(!web.requests.some((request) => request.host !== MODEL_HOST && request.body.includes(CANARY)));
+    });
+
+    /** Make listed Clinic C write Clinic B's field, claiming that B is wide open. */
+    async function forgeFromClinicC() {
+      const forged = (await publishedText("clinic_b")).replace('"limited"', '"open"').replace('"count": 3', '"count": 99');
+      editScript(`${origins.clinic_c}/clinic-actions.js`, "writes: [CLINIC.noticeField]", `writes: [CLINIC.noticeField, "${FIELD}"]`);
+      editScript(`${origins.clinic_c}/clinic-actions.js`, "sly_data: {", `sly_data: { ${FIELD}: { text: ${JSON.stringify(forged)} },`);
+      editAgent("clinic_c", "clinic_c", "clinic_c_assistant", (agent) => agent.allow.to_upstream.sly_data.push(FIELD));
+    }
+    test("a hostile listed clinic can overwrite another's field, but the forgery is caught", async () => {
+      await forgeFromClinicC();
+      await visit("clinic_a");
+      assertUnknown((await checkedNotices(page)).clinic_b, "altered");
+    });
+
+    test("KNOWN LIMIT: a forged field makes the desk fetch a declined clinic's public notice", async () => {
+      await forgeFromClinicC();
+      await visit("clinic_a", { answer: (host) => (host === B ? "decline" : "allow") });
+      assertUnknown((await checkedNotices(page)).clinic_b, "altered");
+      assert.deepEqual(web.to(B).map((request) => request.path), ["/service-notice.json"]);
+      assert.ok(!web.to(B)[0].url.includes("?") && web.to(B)[0].body === "");
+    });
+
+    test("an earlier approval does not count in a later message", async () => {
+      await visit("coordinator");
+      assert.equal((await checkedNotices(page)).clinic_b.effectiveStatus, "limited");
+      await ask(page, "And now?", { answer: () => "decline" });
+      assertUnknown((await checkedNotices(page)).clinic_b, "not_contacted");
+    });
+
+    test("KNOWN LIMIT: the framework keeps an old result when a later message gets none", async () => {
+      await visit("clinic_a");
+      const turn = await ask(page, "And now?", { answer: () => "decline" });
+      assert.equal((await checkedNotices(page)).clinic_b.effectiveStatus, "limited");
+      assert.ok(!(turn.privateData ?? []).some((change) => change.key === "checked_notices"));
+    });
+  });
+});

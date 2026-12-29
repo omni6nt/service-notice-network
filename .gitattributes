@@ -1,0 +1,3 @@
+# Same bytes on every system: checksums and notice comparisons depend on it.
+* text=auto eol=lf
+vendor/** -text

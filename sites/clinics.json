@@ -1,0 +1,5 @@
+[
+  { "id": "clinic_a", "name": "Clinic A (fictional)", "area": "Yaba, Lagos", "asksCoordinator": true },
+  { "id": "clinic_b", "name": "Clinic B (fictional)", "area": "Surulere, Lagos", "asksCoordinator": false },
+  { "id": "clinic_c", "name": "Clinic C (fictional)", "area": "Ikeja, Lagos", "asksCoordinator": false }
+]
